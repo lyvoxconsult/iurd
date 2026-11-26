@@ -43,6 +43,9 @@ export async function GET() {
     });
   } catch (error) {
     console.error('Erro ao buscar rali:', error);
+    if (typeof error === 'object' && error !== null && 'code' in error && (error.code === 8 || error.code === 'RESOURCE_EXHAUSTED')) {
+      return NextResponse.json({ error: 'Limite temporário do banco atingido. Tente novamente mais tarde.' }, { status: 503 });
+    }
     return NextResponse.json({ error: 'Erro ao carregar dados do rali' }, { status: 500 });
   }
 }

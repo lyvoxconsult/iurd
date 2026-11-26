@@ -50,11 +50,32 @@ function sortRows(rows: RecordData[], orderBy?: RecordData) {
 function keyRef(model: Model, key: string) {
   return firestore().collection('idempotencyKeys').doc(createHash('sha256').update(`${model}:${key}`).digest('hex'));
 }
+const indexedFilterPriority = [
+  'challengeId', 'targetPersonId', 'leaderId', 'tribeId', 'nationId',
+  'rallyId', 'weekNumber', 'isActive', 'active', 'status',
+];
+function simpleQuery(model: Model, where?: RecordData) {
+  const key = indexedFilterPriority.find(field => {
+    const value = where?.[field];
+    return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
+  });
+  return {
+    query: key ? col(model).where(key, '==', where![key]) : col(model),
+    key,
+  };
+}
 async function rawMany(model: Model, where?: RecordData): Promise<RecordData[]> {
-  let query: FirebaseFirestore.Query = col(model);
-  if (where?.rallyId && typeof where.rallyId === 'string') query = query.where('rallyId', '==', where.rallyId);
+  // One indexed equality filter avoids collection scans without requiring composite indexes.
+  const { query } = simpleQuery(model, where);
   const snap = await query.get();
   return snap.docs.map(doc => ({ id: doc.id, ...fromFirestore(doc.data()) })).filter(row => match(row, where));
+}
+async function rawCount(model: Model, where?: RecordData): Promise<number> {
+  const { query, key } = simpleQuery(model, where);
+  if (!where || (key && Object.keys(where).length === 1)) {
+    return (await query.count().get()).data().count;
+  }
+  return (await rawMany(model, where)).length;
 }
 async function rawUnique(model: Model, where: RecordData): Promise<RecordData | null> {
   if (where.id) {
@@ -81,7 +102,7 @@ async function enrich(model: Model, row: RecordData, options?: RecordData): Prom
         if (model === 'tribe' && key === 'people') link = { model: 'person', key: 'tribeId' };
         if (model === 'challenge' && key === 'scoreLaunches') link = { model: 'scoreLaunch', key: 'challengeId' };
         if (!link) continue;
-        counts[key] = (await rawMany(link.model, { [link.key]: row.id })).length;
+        counts[key] = await rawCount(link.model, { [link.key]: row.id });
       }
       additions._count = counts;
     } else if (relation[name]) {
@@ -142,7 +163,7 @@ function repository(model: Model) {
     findMany: (args?: RecordData) => findMany(model, args),
     findFirst: async (args?: RecordData) => (await findMany(model, args))[0] || null,
     findUnique: async (args: RecordData) => { const row = await rawUnique(model, args.where); return row ? enrich(model, row, args) : null; },
-    count: async (args?: RecordData) => (await rawMany(model, args?.where)).length,
+    count: async (args?: RecordData) => rawCount(model, args?.where),
     create: (args: RecordData) => create(model, args),
     createMany: async (args: RecordData) => { const rows = args.data as RecordData[]; for (const row of rows) await create(model, { data: row }); return { count: rows.length }; },
     update: (args: RecordData) => update(model, args),

@@ -30,26 +30,18 @@ export async function GET(req: Request) {
     const targetWeekNumber = weekNumberParam ? parseInt(weekNumberParam, 10) : currentWeekInfo.weekNumber;
     const targetWeekYear = weekYearParam ? parseInt(weekYearParam, 10) : currentWeekInfo.weekYear;
 
-    // Condição de semana para filtros
-    const weekWhere: any = {
-      rallyId,
-      status: 'ACTIVE',
-    };
-    if (period === 'week') {
-      weekWhere.weekNumber = targetWeekNumber;
-      weekWhere.weekYear = targetWeekYear;
-    }
-
     // 1. Carregar Nações e calcular pontos
     const nations = await prisma.nation.findMany({
       where: { rallyId },
       orderBy: { orderIndex: 'asc' },
     });
 
-    // Buscar lançamentos de desafio ativos
-    const challengeLaunches = await prisma.scoreLaunch.findMany({
-      where: weekWhere,
-    });
+    // Uma leitura por coleção mantém semanas estornadas no seletor e evita releituras.
+    const allChallengeLaunches = await prisma.scoreLaunch.findMany({ where: { rallyId } });
+    const challengeLaunches = allChallengeLaunches.filter((launch) =>
+      launch.status === 'ACTIVE' && (period !== 'week' ||
+        (launch.weekNumber === targetWeekNumber && launch.weekYear === targetWeekYear))
+    );
 
     // Pontos acumulados de cada nação
     const nationScores = nations.map((nation) => {
@@ -88,18 +80,11 @@ export async function GET(req: Request) {
     const rankedTribes = applyRankingWithTies(tribeScores);
 
     // 3. Buscar lançamentos de líder ativos
-    const leaderWhere: any = {
-      rallyId,
-      status: 'ACTIVE',
-    };
-    if (period === 'week') {
-      leaderWhere.weekNumber = targetWeekNumber;
-      leaderWhere.weekYear = targetWeekYear;
-    }
-
-    const leaderLaunches = await prisma.leaderScoreLaunch.findMany({
-      where: leaderWhere,
-    });
+    const allLeaderLaunches = await prisma.leaderScoreLaunch.findMany({ where: { rallyId } });
+    const leaderLaunches = allLeaderLaunches.filter((launch) =>
+      launch.status === 'ACTIVE' && (period !== 'week' ||
+        (launch.weekNumber === targetWeekNumber && launch.weekYear === targetWeekYear))
+    );
 
     // 4. Ranking de Líderes de Tribo
     const tribeLeaderIdsWithScores = new Set(
@@ -190,18 +175,9 @@ export async function GET(req: Request) {
 
     const rankedNationLeaders = applyRankingWithTies(nationLeaderScores);
 
-    // Buscar lista de semanas disponíveis no rali para o seletor
-    const availableWeeksFromChallenges = await prisma.scoreLaunch.findMany({
-      where: { rallyId },
-      select: { weekNumber: true, weekYear: true },
-      distinct: ['weekNumber', 'weekYear'],
-    });
-
-    const availableWeeksFromLeaders = await prisma.leaderScoreLaunch.findMany({
-      where: { rallyId },
-      select: { weekNumber: true, weekYear: true },
-      distinct: ['weekNumber', 'weekYear'],
-    });
+    // Todas as semanas, inclusive as que têm apenas lançamentos estornados.
+    const availableWeeksFromChallenges = allChallengeLaunches;
+    const availableWeeksFromLeaders = allLeaderLaunches;
 
     const weeksMap = new Map<string, { weekNumber: number; weekYear: number }>();
     // Sempre incluir semana atual

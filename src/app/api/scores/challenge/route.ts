@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { scoreLaunchSchema } from '@/lib/validations';
 import { getWeekInfoForDate } from '@/lib/scoring';
-import { createNamedChallengeLaunch } from '@/lib/score-store';
+import { createNamedChallengeLaunch, createTribeBatchLaunch } from '@/lib/score-store';
 
 export async function POST(req: Request) {
   try {
@@ -13,6 +13,26 @@ export async function POST(req: Request) {
     if (!activeRally) {
       return NextResponse.json({ error: 'Nenhum rali ativo encontrado' }, { status: 400 });
     }
+
+    if (validated.targetIds) {
+      const dateToUse = validated.scoreDate ? new Date(validated.scoreDate) : new Date();
+      const weekInfo = getWeekInfoForDate(dateToUse);
+      const result = await createTribeBatchLaunch({
+        rallyId: activeRally.id,
+        challengeId: validated.challengeId,
+        challengeTitle: validated.challengeTitle,
+        tribeIds: validated.targetIds,
+        points: validated.points,
+        scoreDate: dateToUse,
+        weekNumber: weekInfo.weekNumber,
+        weekYear: weekInfo.weekYear,
+        notes: validated.notes,
+        idempotencyKey: validated.idempotencyKey!,
+      });
+      return NextResponse.json({ success: true, ...result });
+    }
+
+    const targetId = validated.targetId!;
 
     // Proteção contra reenvio duplicado / clique repetido por Idempotency Key
     if (validated.idempotencyKey) {
@@ -64,7 +84,7 @@ export async function POST(req: Request) {
 
     if (validated.targetType === 'nation') {
       const nation = await prisma.nation.findFirst({
-        where: { id: validated.targetId, rallyId: activeRally.id },
+        where: { id: targetId, rallyId: activeRally.id },
       });
       if (!nation) {
         return NextResponse.json({ error: 'Nação alvo não encontrada' }, { status: 404 });
@@ -74,7 +94,7 @@ export async function POST(req: Request) {
       targetNationId = nation.id;
     } else if (validated.targetType === 'tribe') {
       const tribe = await prisma.tribe.findFirst({
-        where: { id: validated.targetId, rallyId: activeRally.id },
+        where: { id: targetId, rallyId: activeRally.id },
       });
       if (!tribe) {
         return NextResponse.json({ error: 'Tribo alvo não encontrada' }, { status: 404 });
@@ -84,7 +104,7 @@ export async function POST(req: Request) {
       targetTribeId = tribe.id;
     } else if (validated.targetType === 'person') {
       const person = await prisma.person.findFirst({
-        where: { id: validated.targetId, rallyId: activeRally.id, active: true },
+        where: { id: targetId, rallyId: activeRally.id, active: true },
       });
       if (!person) {
         return NextResponse.json({ error: 'Pessoa alvo não encontrada' }, { status: 404 });
@@ -125,9 +145,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ success: true, scoreLaunch, duplicateIgnored: !!scoreLaunch.duplicateIgnored });
   } catch (error: any) {
     console.error('Erro ao lançar pontuação de desafio:', error);
+    if (error?.code === 8 || String(error?.message).includes('RESOURCE_EXHAUSTED')) {
+      return NextResponse.json({ error: 'Limite temporário do banco atingido. Tente novamente mais tarde.' }, { status: 503 });
+    }
     return NextResponse.json(
       { error: error.errors?.[0]?.message || error.message || 'Erro ao registrar pontuação' },
-      { status: 400 }
+      { status: error.status === 409 ? 409 : 400 }
     );
   }
 }

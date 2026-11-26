@@ -44,6 +44,8 @@ export default function ScoreModal({
   const [challengeTitle, setChallengeTitle] = useState('');
   const [targetType, setTargetType] = useState<'nation' | 'tribe' | 'person'>('nation');
   const [targetId, setTargetId] = useState('');
+  const [selectedTribeIds, setSelectedTribeIds] = useState<string[]>([]);
+  const pendingChallengeRequest = useRef<{ payload: string; key: string } | null>(null);
   const [points, setPoints] = useState<number | ''>(10);
   const [scoreDate, setScoreDate] = useState('');
   const [notes, setNotes] = useState('');
@@ -114,7 +116,7 @@ export default function ScoreModal({
     if (type === 'nation' && nations.length > 0) {
       setTargetId(nations[0].id);
     } else if (type === 'tribe' && tribes.length > 0) {
-      setTargetId(tribes[0].id);
+      setTargetId('');
     } else if (type === 'person' && activePeople.length > 0) {
       setTargetId(activePeople[0].id);
     } else {
@@ -123,6 +125,15 @@ export default function ScoreModal({
   };
 
   const activePeople = people.filter((p) => p.active !== false);
+  const selectedTribes = tribes.filter((tribe) => selectedTribeIds.includes(tribe.id));
+  const pointsPerTribe = Number(selectedChallenge?.defaultPoints ?? points) || 0;
+  const tribeTotalsByNation = selectedTribes.reduce<Record<string, { name: string; points: number }>>((totals, tribe) => {
+    const nationId = tribe.nationId;
+    const name = tribe.nation?.name || nations.find((nation) => nation.id === nationId)?.name || 'Nação';
+    const current = totals[nationId] || { name, points: 0 };
+    totals[nationId] = { name, points: current.points + pointsPerTribe };
+    return totals;
+  }, {});
   const leadersOnly = activePeople.filter(
     (p) => p.role === 'lider_tribo' || p.role === 'lider_nacao'
   );
@@ -136,7 +147,7 @@ export default function ScoreModal({
       setErrorMsg('Escreva qual foi o desafio');
       return;
     }
-    if (!targetId) {
+    if (targetType === 'tribe' ? selectedTribeIds.length === 0 : !targetId) {
       setErrorMsg('Selecione o alvo da pontuação');
       return;
     }
@@ -147,19 +158,22 @@ export default function ScoreModal({
 
     setLoading(true);
     try {
-      const idempotencyKey = `ch-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+      const requestPayload = {
+        ...(selectedChallenge ? { challengeId: selectedChallenge.id } : { challengeTitle: challengeTitle.trim() }),
+        targetType,
+        ...(targetType === 'tribe' ? { targetIds: [...selectedTribeIds].sort() } : { targetId }),
+        points: selectedChallenge ? selectedChallenge.defaultPoints : Number(points),
+        scoreDate: scoreDate ? fromZonedTime(scoreDate, 'America/Sao_Paulo').toISOString() : new Date().toISOString(),
+        notes: notes || undefined,
+      };
+      const payload = JSON.stringify(requestPayload);
+      if (pendingChallengeRequest.current?.payload !== payload) {
+        pendingChallengeRequest.current = { payload, key: `ch-${crypto.randomUUID()}` };
+      }
       const res = await fetch('/api/scores/challenge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...(selectedChallenge ? { challengeId: selectedChallenge.id } : { challengeTitle: challengeTitle.trim() }),
-          targetType,
-          targetId,
-          points: selectedChallenge ? selectedChallenge.defaultPoints : Number(points),
-          scoreDate: scoreDate ? fromZonedTime(scoreDate, 'America/Sao_Paulo').toISOString() : new Date().toISOString(),
-          notes: notes || undefined,
-          idempotencyKey,
-        }),
+        body: JSON.stringify({ ...requestPayload, idempotencyKey: pendingChallengeRequest.current.key }),
       });
 
       const data = await res.json();
@@ -167,8 +181,12 @@ export default function ScoreModal({
         throw new Error(data.error || 'Erro ao lançar pontuação de desafio');
       }
 
-      setSuccessMsg('Pontuação lançada com sucesso no placar!');
+      setSuccessMsg(targetType === 'tribe'
+        ? `Pontuação lançada para ${selectedTribeIds.length} ${selectedTribeIds.length === 1 ? 'tribo' : 'tribos'}!`
+        : 'Pontuação lançada com sucesso no placar!');
+      pendingChallengeRequest.current = null;
       setChallengeTitle('');
+      setSelectedTribeIds([]);
       setNotes('');
       setTimeout(() => {
         onSuccess();
@@ -374,11 +392,11 @@ export default function ScoreModal({
 
               {/* Selecionar Alvo Específico */}
               <div>
-                <label htmlFor="score-target" className="block text-xs font-semibold text-slate-300 mb-1">
+                <label htmlFor={targetType === 'tribe' ? undefined : 'score-target'} className="block text-xs font-semibold text-slate-300 mb-1">
                   {targetType === 'nation'
                     ? 'Selecione a Nação'
                     : targetType === 'tribe'
-                    ? 'Selecione a Tribo'
+                    ? 'Selecione uma ou mais Tribos'
                     : 'Selecione o Integrante'}{' '}
                   <span className="text-amber-700">*</span>
                 </label>
@@ -400,19 +418,31 @@ export default function ScoreModal({
                 )}
 
                 {targetType === 'tribe' && (
-                  <select
-                    id="score-target"
-                    value={targetId}
-                    onChange={(e) => setTargetId(e.target.value)}
-                    className="w-full min-h-11 bg-dark-950 border border-dark-700 rounded-xl px-3 py-2 text-base sm:text-sm text-slate-100 focus:outline-none focus:border-amber-500"
-                    required
-                  >
-                    {tribes.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} ({t.nation?.name || 'Nação'})
-                      </option>
-                    ))}
-                  </select>
+                  <div className="rounded-xl border border-dark-700 bg-dark-950 p-2">
+                    <div className="flex justify-between gap-2 px-1 pb-1 text-xs">
+                      <span className="text-slate-400">{selectedTribeIds.length} selecionadas</span>
+                      <div className="flex gap-3">
+                        <button type="button" className="text-sky-700 font-semibold" onClick={() => setSelectedTribeIds(tribes.map((tribe) => tribe.id))}>Todas</button>
+                        <button type="button" className="text-slate-400 font-semibold" onClick={() => setSelectedTribeIds([])}>Limpar</button>
+                      </div>
+                    </div>
+                    <div className="max-h-40 overflow-y-auto space-y-0.5">
+                      {tribes.map((tribe) => (
+                        <label key={tribe.id} className="flex min-h-10 items-center gap-2 rounded-lg px-2 text-xs text-slate-200 hover:bg-dark-800">
+                          <input
+                            type="checkbox"
+                            checked={selectedTribeIds.includes(tribe.id)}
+                            onChange={(event) => setSelectedTribeIds((current) => event.target.checked
+                              ? [...current, tribe.id]
+                              : current.filter((id) => id !== tribe.id))}
+                            className="h-4 w-4 accent-amber-500"
+                          />
+                          <span className="min-w-0 truncate">{tribe.name}</span>
+                          <span className="ml-auto shrink-0 text-slate-400">{tribe.nation?.name || 'Nação'}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
                 )}
 
                 {targetType === 'person' && (
@@ -442,9 +472,13 @@ export default function ScoreModal({
                     </span>
                   )}
                   {targetType === 'tribe' && (
-                    <span>
-                      <strong>Alvo Tribo:</strong> Pontua a tribo e a sua nação correspondente.
-                    </span>
+                    <div>
+                      <strong>{selectedTribeIds.length} {selectedTribeIds.length === 1 ? 'tribo' : 'tribos'} × {pointsPerTribe} pontos</strong>
+                      <span className="block">Cada tribo recebe o valor integral; os pontos somam à sua nação.</span>
+                      {Object.values(tribeTotalsByNation).map((total) => (
+                        <span key={total.name} className="block">{total.name}: +{total.points} pontos</span>
+                      ))}
+                    </div>
                   )}
                   {targetType === 'person' && (
                     <span>

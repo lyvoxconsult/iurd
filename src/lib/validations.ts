@@ -24,15 +24,29 @@ export const scoreLaunchSchema = z
     challengeId: z.string().nullable().optional(),
     challengeTitle: z.string().trim().min(2, 'Informe o nome do desafio').nullable().optional(),
     targetType: TargetTypeEnum,
-    targetId: z.string().min(1, 'Alvo da pontuação é obrigatório'),
+    targetId: z.string().min(1, 'Alvo da pontuação é obrigatório').optional(),
+    targetIds: z.array(z.string().min(1)).min(1).max(100).optional(),
     points: z.coerce.number().int().positive('Os pontos devem ser um número inteiro positivo'),
     scoreDate: z.string().datetime({ offset: true }).nullable().optional(),
     notes: z.string().trim().nullable().optional(),
-    idempotencyKey: z.string().nullable().optional(),
+    idempotencyKey: z.string().min(1).max(128).nullable().optional(),
   })
   .refine((data) => !!data.challengeId || !!data.challengeTitle, {
     message: 'Escreva o nome do desafio',
     path: ['challengeTitle'],
+  })
+  .superRefine((data, context) => {
+    if (data.targetIds) {
+      if (data.targetType !== 'tribe' || data.targetId || !data.idempotencyKey ||
+          new Set(data.targetIds).size !== data.targetIds.length) {
+        context.addIssue({ code: z.ZodIssueCode.custom, path: ['targetIds'], message: 'Seleção de tribos inválida' });
+      }
+      if (!data.scoreDate) {
+        context.addIssue({ code: z.ZodIssueCode.custom, path: ['scoreDate'], message: 'Data obrigatória para lançamento em lote' });
+      }
+    } else if (!data.targetId) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['targetId'], message: 'Alvo da pontuação é obrigatório' });
+    }
   });
 
 export const leaderScoreLaunchSchema = z.object({

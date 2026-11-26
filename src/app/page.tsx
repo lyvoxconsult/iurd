@@ -114,7 +114,10 @@ export default function HomePage() {
     try {
       // 1. Rally
       const rallyRes = await fetch('/api/rally');
-      if (!rallyRes.ok) throw new Error('Falha ao carregar o rally.');
+      if (!rallyRes.ok) {
+        const details = await rallyRes.json().catch(() => null);
+        throw new Error(details?.error || 'Falha ao carregar o Rally.');
+      }
       const rallyData = await rallyRes.json();
       setActiveRally(rallyData.activeRally || null);
       setAllRallies(rallyData.allRallies || []);
