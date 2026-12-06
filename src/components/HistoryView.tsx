@@ -10,6 +10,7 @@ import {
   Ban, 
   Flame, 
   Crown, 
+  MinusCircle,
   ArrowRight,
   Info,
   X
@@ -28,7 +29,7 @@ export default function HistoryView({
 }: HistoryViewProps) {
   const [historyItems, setHistoryItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filterType, setFilterType] = useState<'all' | 'challenge' | 'leader'>('all');
+  const [filterType, setFilterType] = useState<'all' | 'challenge' | 'leader' | 'penalty'>('all');
   const [filterStatus, setFilterStatus] = useState<'all' | 'ACTIVE' | 'VOIDED'>('all');
   const [filterWeek, setFilterWeek] = useState<string>('');
 
@@ -134,7 +135,7 @@ export default function HistoryView({
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
             {userRole === 'LEADER'
-              ? 'Conferência detalhada e rastreabilidade dos lançamentos de desafios e líderes por semana.'
+              ? 'Conferência dos desafios, líderes e descontos por semana.'
               : 'Rastreabilidade completa, conferência por semana e correções auditadas sem deleção física.'}
           </p>
         </div>
@@ -144,11 +145,12 @@ export default function HistoryView({
       <div className="bg-dark-900 border border-dark-800 rounded-xl sm:rounded-2xl p-3 sm:p-4 shadow-xl space-y-2.5 sm:space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
           {/* Filtro por Tipo */}
-          <div className="grid grid-cols-3 bg-dark-950 p-1 rounded-xl border border-dark-800">
+          <div className="grid grid-cols-4 bg-dark-950 p-1 rounded-xl border border-dark-800">
             {[
               { id: 'all', label: 'Todos' },
               { id: 'challenge', label: 'Desafios' },
               { id: 'leader', label: 'Líderes' },
+              { id: 'penalty', label: 'Descontos' },
             ].map((t) => (
               <button
                 key={t.id}
@@ -224,6 +226,7 @@ export default function HistoryView({
           historyItems.map((item) => {
             const isVoided = item.status === 'VOIDED';
             const isLeader = item.type === 'leader';
+            const isPenalty = item.type === 'penalty';
 
             return (
               <div
@@ -239,6 +242,8 @@ export default function HistoryView({
                     className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 mt-0.5 shadow-md ${
                       isVoided
                         ? 'bg-red-50 text-red-800 border border-red-200'
+                        : isPenalty
+                        ? 'bg-red-50 text-red-800 border border-red-200'
                         : isLeader
                         ? 'bg-sky-500/20 text-sky-700 border border-sky-500/30'
                         : 'bg-amber-500/20 text-amber-700 border border-amber-500/30'
@@ -246,6 +251,8 @@ export default function HistoryView({
                   >
                     {isVoided ? (
                       <Ban className="w-5 h-5 text-red-800" />
+                    ) : isPenalty ? (
+                      <MinusCircle className="w-5 h-5 text-red-800" />
                     ) : isLeader ? (
                       <Crown className="w-5 h-5 text-sky-700" />
                     ) : (
@@ -274,7 +281,13 @@ export default function HistoryView({
 
                     {/* Explicação da origem e benefício */}
                     <p className="text-xs text-slate-400 mt-1">
-                      {isLeader ? (
+                      {isPenalty ? (
+                        <span>
+                          Desconto em <strong>{item.targetName}</strong> • Nação{' '}
+                          <strong className="text-red-800">{item.beneficiaryNation}</strong>
+                          {item.beneficiaryTribe && <> e tribo <strong className="text-red-800">{item.beneficiaryTribe}</strong></>}
+                        </span>
+                      ) : isLeader ? (
                         <span>
                           Pontuou <strong>{item.targetName}</strong> ({item.leaderRole}) • {item.beneficiaryNation}
                         </span>
@@ -292,7 +305,7 @@ export default function HistoryView({
                       )}
                     </p>
 
-                    {item.notes && !isVoided && (
+                    {item.notes && !isVoided && !isPenalty && (
                       <p className="text-[11px] text-slate-400 italic mt-0.5">
                         Obs: &quot;{item.notes}&quot;
                       </p>
@@ -319,10 +332,10 @@ export default function HistoryView({
                 <div className="flex items-center space-x-3 w-full md:w-auto justify-between md:justify-end">
                   <span
                     className={`text-base font-black ${
-                      isVoided ? 'line-through text-slate-600' : 'text-amber-700'
+                      isVoided ? 'line-through text-slate-600' : isPenalty ? 'text-red-800' : 'text-amber-700'
                     }`}
                   >
-                    +{item.points} pts
+                    {item.points > 0 ? '+' : ''}{item.points} pts
                   </span>
 
                   {!isVoided && userRole !== 'LEADER' && (
@@ -390,7 +403,7 @@ export default function HistoryView({
             <form onSubmit={handleConfirmVoid} className="mt-3 sm:mt-4 space-y-3 flex-1 flex flex-col justify-between">
               <div className="space-y-3">
                 <div className="p-2.5 sm:p-3 bg-dark-950 rounded-xl border border-dark-800 text-xs text-slate-300">
-                  Você está estornando: <strong>{voidModalItem.title}</strong> (+{voidModalItem.points} pts).
+                  Você está estornando: <strong>{voidModalItem.title}</strong> ({voidModalItem.points > 0 ? '+' : ''}{voidModalItem.points} pts).
                   O lançamento será invalidado nos rankings, mantendo a trilha registrada.
                 </div>
 

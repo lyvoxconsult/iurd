@@ -22,6 +22,7 @@ async function main() {
   const restrictedLeaderOperations = [
     { path: '/api/challenges', method: 'POST' },
     { path: '/api/scores/challenge', method: 'POST' },
+    { path: '/api/scores/penalty', method: 'POST' },
     { path: '/api/scores/leader', method: 'POST' },
     { path: '/api/scores/void', method: 'POST' },
     { path: '/api/rally', method: 'POST' },

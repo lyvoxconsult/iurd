@@ -58,7 +58,7 @@ export default function DashboardView({
   const topNationLeadersWeekly = (rankingsData?.nationLeaders || []).slice(0, 3);
 
   // Calcular total somado de pontos semanais das duas nações para barra de proporção
-  const totalWeeklyPool = weeklyNations.reduce((sum: number, n: any) => sum + n.points, 0) || 1;
+  const totalWeeklyPool = weeklyNations.reduce((sum: number, n: any) => sum + Math.max(0, n.points), 0) || 1;
   const totalAccumulatedPool = totalNations.reduce((sum: number, n: any) => sum + n.points, 0) || 1;
 
   return (
@@ -122,7 +122,7 @@ export default function DashboardView({
           {weeklyNations.map((n: any) => {
             const stats = getNationStats(n.item.id);
             const isJuda = n.item.name.includes('Judá');
-            const weeklyPercent = Math.round((stats.weeklyPoints / totalWeeklyPool) * 100);
+            const weeklyPercent = Math.round((Math.max(0, stats.weeklyPoints) / totalWeeklyPool) * 100);
 
             return (
               <div

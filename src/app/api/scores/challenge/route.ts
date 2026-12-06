@@ -43,6 +43,9 @@ export async function POST(req: Request) {
         if (existing.rallyId !== activeRally.id) {
           return NextResponse.json({ error: 'Chave de lançamento pertence a outro rali' }, { status: 409 });
         }
+        if ((existing as typeof existing & { kind?: string }).kind === 'PENALTY') {
+          return NextResponse.json({ error: 'Chave de lançamento já usada para penalidade' }, { status: 409 });
+        }
         return NextResponse.json(
           { success: true, scoreLaunch: existing, duplicateIgnored: true },
           { status: 200 }

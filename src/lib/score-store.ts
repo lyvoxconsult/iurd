@@ -19,6 +19,7 @@ export async function createNamedChallengeLaunch(rallyId: string, title: string,
     if (existingKey?.exists) {
       const existing = await tx.get(scoreCol.doc(existingKey.data()!.recordId));
       if (!existing.exists || existing.data()!.rallyId !== rallyId) throw new Error('Chave de lançamento pertence a outro rali');
+      if (existing.data()!.kind === 'PENALTY') throw Object.assign(new Error('Chave de lançamento já usada para penalidade'), { status: 409 });
       return { id: existing.id, ...fromFirestore(existing.data()), duplicateIgnored: true };
     }
     const found = challenges.docs.find(doc => doc.data().active === true && doc.data().title === title);
@@ -130,5 +131,84 @@ export async function createTribeBatchLaunch(args: {
     });
     tx.create(marker, { rallyId: args.rallyId, payloadHash, recordIds: scoreRefs.map(ref => ref.id), createdAt: now });
     return { scoreLaunchIds: scoreRefs.map(ref => ref.id), duplicateIgnored: false };
+  });
+}
+
+/** Records an auditable deduction without creating a challenge. */
+export async function createPenaltyLaunch(args: {
+  rallyId: string;
+  targetType: 'nation' | 'tribe';
+  targetId: string;
+  points: number;
+  reason: string;
+  scoreDate: Date;
+  weekNumber: number;
+  weekYear: number;
+  idempotencyKey: string;
+}) {
+  const db = firestore();
+  const scoreCol = db.collection('scoreLaunches');
+  const scoreRef = scoreCol.doc();
+  const marker = db.collection('idempotencyKeys').doc(
+    createHash('sha256').update(`scoreLaunch:${args.idempotencyKey}`).digest('hex')
+  );
+  const payloadHash = createHash('sha256').update(JSON.stringify({
+    rallyId: args.rallyId,
+    targetType: args.targetType,
+    targetId: args.targetId,
+    points: args.points,
+    reason: args.reason,
+    scoreDate: args.scoreDate.toISOString(),
+  })).digest('hex');
+
+  return db.runTransaction(async tx => {
+    const existing = await tx.get(marker);
+    if (existing.exists) {
+      const saved = existing.data()!;
+      if (saved.kind !== 'PENALTY' || saved.rallyId !== args.rallyId || saved.payloadHash !== payloadHash) {
+        throw Object.assign(new Error('Chave de lançamento já usada para outra pontuação'), { status: 409 });
+      }
+      const previous = await tx.get(scoreCol.doc(saved.recordId));
+      if (!previous.exists) throw Object.assign(new Error('Lançamento anterior não encontrado'), { status: 409 });
+      return { penalty: { id: previous.id, ...fromFirestore(previous.data()) }, duplicateIgnored: true };
+    }
+
+    const targetRef = db.collection(args.targetType === 'nation' ? 'nations' : 'tribes').doc(args.targetId);
+    const [rally, target] = await Promise.all([
+      tx.get(db.collection('rallies').doc(args.rallyId)),
+      tx.get(targetRef),
+    ]);
+    if (!rally.exists || rally.data()!.isActive !== true) {
+      throw Object.assign(new Error('Rally ativo não encontrado'), { status: 400 });
+    }
+    if (!target.exists || target.data()!.rallyId !== args.rallyId) {
+      throw Object.assign(new Error('Nação ou tribo não pertence ao Rally ativo'), { status: 400 });
+    }
+
+    const now = new Date();
+    const row = {
+      rallyId: args.rallyId,
+      kind: 'PENALTY',
+      challengeId: null,
+      targetType: args.targetType,
+      targetNationId: args.targetType === 'nation' ? args.targetId : null,
+      targetTribeId: args.targetType === 'tribe' ? args.targetId : null,
+      targetPersonId: null,
+      snapshotNationId: args.targetType === 'nation' ? args.targetId : target.data()!.nationId,
+      snapshotTribeId: args.targetType === 'tribe' ? args.targetId : null,
+      points: -args.points,
+      reason: args.reason,
+      scoreDate: args.scoreDate,
+      weekNumber: args.weekNumber,
+      weekYear: args.weekYear,
+      notes: null,
+      idempotencyKey: args.idempotencyKey,
+      status: 'ACTIVE',
+      createdAt: now,
+      updatedAt: now,
+    };
+    tx.create(scoreRef, row);
+    tx.create(marker, { kind: 'PENALTY', recordId: scoreRef.id, rallyId: args.rallyId, payloadHash, createdAt: now });
+    return { penalty: { id: scoreRef.id, ...row }, duplicateIgnored: false };
   });
 }

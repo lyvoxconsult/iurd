@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
-import { X, Award, Flame, Crown, CheckCircle2, AlertCircle, Info } from 'lucide-react';
+import { X, Award, Flame, Crown, MinusCircle, CheckCircle2, AlertCircle, Info } from 'lucide-react';
 
 interface ScoreModalProps {
   isOpen: boolean;
@@ -31,7 +31,7 @@ export default function ScoreModal({
   initialChallengeId = '',
   initialLeaderId = '',
 }: ScoreModalProps) {
-  const [modalTab, setModalTab] = useState<'challenge' | 'leader'>('challenge');
+  const [modalTab, setModalTab] = useState<'challenge' | 'leader' | 'penalty'>('challenge');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -56,12 +56,21 @@ export default function ScoreModal({
   const [leaderReason, setLeaderReason] = useState('');
   const [leaderScoreDate, setLeaderScoreDate] = useState('');
 
+  // Penalidade independente dos desafios e do ranking de líderes
+  const [penaltyTargetType, setPenaltyTargetType] = useState<'nation' | 'tribe'>('nation');
+  const [penaltyTargetId, setPenaltyTargetId] = useState('');
+  const [penaltyPoints, setPenaltyPoints] = useState<number | ''>('');
+  const [penaltyReason, setPenaltyReason] = useState('');
+  const [penaltyScoreDate, setPenaltyScoreDate] = useState('');
+  const pendingPenaltyRequest = useRef<{ payload: string; key: string } | null>(null);
+
   // Set default dates on open
   useEffect(() => {
     if (isOpen) {
       const localIso = formatInTimeZone(new Date(), 'America/Sao_Paulo', "yyyy-MM-dd'T'HH:mm");
       setScoreDate(localIso);
       setLeaderScoreDate(localIso);
+      setPenaltyScoreDate(localIso);
       setErrorMsg(null);
       setSuccessMsg(null);
       setChallengeTitle(initialChallengeTitle || '');
@@ -250,6 +259,70 @@ export default function ScoreModal({
     }
   };
 
+  const penaltyTarget = penaltyTargetType === 'nation'
+    ? nations.find((nation) => nation.id === penaltyTargetId)
+    : tribes.find((tribe) => tribe.id === penaltyTargetId);
+  const penaltyNation = penaltyTargetType === 'nation'
+    ? penaltyTarget
+    : nations.find((nation) => nation.id === penaltyTarget?.nationId);
+
+  const handleSubmitPenalty = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    const amount = Number(penaltyPoints);
+    if (!penaltyTargetId || !penaltyTarget) {
+      setErrorMsg('Selecione a nação ou tribo que receberá o desconto.');
+      return;
+    }
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      setErrorMsg('Informe uma quantidade inteira e positiva de pontos.');
+      return;
+    }
+    if (penaltyReason.trim().length < 3 || !penaltyScoreDate) {
+      setErrorMsg('Informe o motivo e a data da penalidade.');
+      return;
+    }
+    const impact = penaltyTargetType === 'tribe'
+      ? `${penaltyTarget.name} e ${penaltyNation?.name || 'sua nação'}`
+      : penaltyTarget.name;
+    if (!window.confirm(`Descontar ${amount} pontos de ${impact}? Esta penalidade ficará registrada no histórico.`)) return;
+
+    setLoading(true);
+    try {
+      const requestPayload = {
+        targetType: penaltyTargetType,
+        targetId: penaltyTargetId,
+        points: amount,
+        reason: penaltyReason.trim(),
+        scoreDate: fromZonedTime(penaltyScoreDate, 'America/Sao_Paulo').toISOString(),
+      };
+      const payload = JSON.stringify(requestPayload);
+      if (pendingPenaltyRequest.current?.payload !== payload) {
+        pendingPenaltyRequest.current = { payload, key: `pn-${crypto.randomUUID()}` };
+      }
+      const response = await fetch('/api/scores/penalty', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...requestPayload, idempotencyKey: pendingPenaltyRequest.current.key }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Erro ao registrar penalidade.');
+      pendingPenaltyRequest.current = null;
+      setSuccessMsg(`Desconto de ${amount} pontos registrado para ${impact}.`);
+      setPenaltyPoints('');
+      setPenaltyReason('');
+      setTimeout(() => {
+        onSuccess();
+        onClose();
+      }, 1000);
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : 'Erro ao registrar penalidade.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -269,10 +342,10 @@ export default function ScoreModal({
         <div className="flex items-center justify-between pb-3 sm:pb-4 border-b border-dark-800">
           <div className="flex items-center space-x-2.5 sm:space-x-3">
             <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-500/20 text-amber-700 flex items-center justify-center border border-amber-500/30 shrink-0">
-              {modalTab === 'challenge' ? <Flame className="w-4 h-4 sm:w-5 sm:h-5" /> : <Crown className="w-4 h-4 sm:w-5 sm:h-5" />}
+              {modalTab === 'challenge' ? <Flame className="w-4 h-4 sm:w-5 sm:h-5" /> : modalTab === 'leader' ? <Crown className="w-4 h-4 sm:w-5 sm:h-5" /> : <MinusCircle className="w-4 h-4 sm:w-5 sm:h-5" />}
             </div>
             <div>
-              <h2 id="score-dialog-title" className="text-base sm:text-lg font-bold text-slate-100">Lançar Pontuação</h2>
+              <h2 id="score-dialog-title" className="text-base sm:text-lg font-bold text-slate-100">{modalTab === 'penalty' ? 'Descontar Pontos' : 'Lançar Pontuação'}</h2>
               <p className="text-[11px] sm:text-xs text-slate-400">IURD Umarizal • Registro de pontos</p>
             </div>
           </div>
@@ -293,21 +366,21 @@ export default function ScoreModal({
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-1.5 sm:gap-2 mt-3 sm:mt-4 p-1 bg-dark-950 rounded-xl border border-dark-800">
+        <div className={`grid ${userRole === 'LEADER' ? 'grid-cols-2' : 'grid-cols-3'} gap-1 sm:gap-2 mt-3 sm:mt-4 p-1 bg-dark-950 rounded-xl border border-dark-800`}>
           <button
             type="button"
             onClick={() => {
               setModalTab('challenge');
               setErrorMsg(null);
             }}
-            className={`min-h-10 sm:min-h-11 py-1.5 sm:py-2 px-2 sm:px-3 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center space-x-1.5 sm:space-x-2 transition-all ${
+            className={`min-h-10 sm:min-h-11 py-1.5 sm:py-2 px-1 sm:px-3 rounded-lg text-[11px] sm:text-sm font-semibold flex items-center justify-center gap-1 transition-all ${
               modalTab === 'challenge'
                 ? 'bg-amber-500 text-slate-100 shadow-md'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Flame className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            <span>Desafio do Rally</span>
+            <Flame className="hidden sm:block w-4 h-4" />
+            <span className="sm:hidden">Desafio</span><span className="hidden sm:inline">Desafio do Rally</span>
           </button>
           <button
             type="button"
@@ -315,15 +388,27 @@ export default function ScoreModal({
               setModalTab('leader');
               setErrorMsg(null);
             }}
-            className={`min-h-10 sm:min-h-11 py-1.5 sm:py-2 px-2 sm:px-3 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center space-x-1.5 sm:space-x-2 transition-all ${
+            className={`min-h-10 sm:min-h-11 py-1.5 sm:py-2 px-1 sm:px-3 rounded-lg text-[11px] sm:text-sm font-semibold flex items-center justify-center gap-1 transition-all ${
               modalTab === 'leader'
                 ? 'bg-amber-500 text-slate-100 shadow-md'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Crown className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            <span>Pontos de Líder</span>
+            <Crown className="hidden sm:block w-4 h-4" />
+            <span className="sm:hidden">Líder</span><span className="hidden sm:inline">Pontos de Líder</span>
           </button>
+          {userRole !== 'LEADER' && (
+            <button
+              type="button"
+              onClick={() => { setModalTab('penalty'); setErrorMsg(null); }}
+              className={`min-h-10 sm:min-h-11 py-1.5 sm:py-2 px-1 sm:px-3 rounded-lg text-[11px] sm:text-sm font-semibold flex items-center justify-center gap-1 transition-all ${
+                modalTab === 'penalty' ? 'bg-red-700 text-white shadow-md' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <MinusCircle className="hidden sm:block w-4 h-4" />
+              <span>Descontar</span>
+            </button>
+          )}
         </div>
 
         {/* Alertas */}
@@ -642,6 +727,106 @@ export default function ScoreModal({
                 className="w-full min-h-12 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-100 font-bold text-sm shadow-lg shadow-amber-500/20 disabled:opacity-50 transition-all active:scale-[0.98]"
               >
                 {userRole === 'LEADER' ? 'Lançamento exclusivo para ADM' : loading ? 'Registrando...' : 'Confirmar Pontos do Líder'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {modalTab === 'penalty' && userRole !== 'LEADER' && (
+          <form onSubmit={handleSubmitPenalty} className="mt-3 sm:mt-4 space-y-3 flex-1 flex flex-col justify-between">
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-2" aria-label="Alvo do desconto">
+                {(['nation', 'tribe'] as const).map((type) => (
+                  <button
+                    key={type}
+                    type="button"
+                    aria-pressed={penaltyTargetType === type}
+                    onClick={() => { setPenaltyTargetType(type); setPenaltyTargetId(''); }}
+                    className={`min-h-10 rounded-xl border text-xs font-bold ${penaltyTargetType === type
+                      ? 'bg-red-50 border-red-300 text-red-800'
+                      : 'bg-dark-950 border-dark-800 text-slate-400'}`}
+                  >
+                    {type === 'nation' ? 'Nação' : 'Tribo'}
+                  </button>
+                ))}
+              </div>
+
+              <div>
+                <label htmlFor="penalty-target" className="block text-xs font-semibold text-slate-300 mb-1">
+                  {penaltyTargetType === 'nation' ? 'Nação' : 'Tribo'} que perderá pontos <span className="text-red-700">*</span>
+                </label>
+                <select
+                  id="penalty-target"
+                  value={penaltyTargetId}
+                  onChange={(event) => setPenaltyTargetId(event.target.value)}
+                  className="w-full min-h-11 bg-dark-950 border border-dark-700 rounded-xl px-3 py-2 text-base sm:text-sm text-slate-100 focus:outline-none focus:border-red-500"
+                  required
+                >
+                  <option value="">Selecione...</option>
+                  {penaltyTargetType === 'nation'
+                    ? nations.map((nation) => <option key={nation.id} value={nation.id}>{nation.name}</option>)
+                    : tribes.map((tribe) => <option key={tribe.id} value={tribe.id}>{tribe.name} ({tribe.nation?.name || 'Nação'})</option>)}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+                <div>
+                  <label htmlFor="penalty-points" className="block text-xs font-semibold text-slate-300 mb-1">Pontos a descontar *</label>
+                  <input
+                    id="penalty-points"
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={penaltyPoints}
+                    onChange={(event) => setPenaltyPoints(event.target.value === '' ? '' : Number(event.target.value))}
+                    className="w-full min-h-11 bg-dark-950 border border-dark-700 rounded-xl px-3 py-2 text-base sm:text-sm text-slate-100 focus:outline-none focus:border-red-500"
+                    required
+                  />
+                </div>
+                <div>
+                  <label htmlFor="penalty-date" className="block text-xs font-semibold text-slate-300 mb-1">Data e Hora *</label>
+                  <input
+                    id="penalty-date"
+                    type="datetime-local"
+                    value={penaltyScoreDate}
+                    onChange={(event) => setPenaltyScoreDate(event.target.value)}
+                    className="w-full min-h-11 bg-dark-950 border border-dark-700 rounded-xl px-2.5 py-2 text-xs sm:text-sm text-slate-100 focus:outline-none focus:border-red-500"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-900" role="status">
+                {penaltyTarget && Number(penaltyPoints) > 0 ? (
+                  <>
+                    <strong>Impacto: −{penaltyPoints} pontos em {penaltyTarget.name}</strong>
+                    {penaltyTargetType === 'tribe' && <span className="block">A nação {penaltyNation?.name || 'correspondente'} também perde {penaltyPoints} pontos.</span>}
+                    <span className="block">O ranking de líderes não muda. O saldo pode ficar negativo.</span>
+                  </>
+                ) : 'Selecione o alvo e os pontos para conferir o desconto antes de confirmar.'}
+              </div>
+
+              <div>
+                <label htmlFor="penalty-reason" className="block text-xs font-semibold text-slate-300 mb-1">Motivo do desconto *</label>
+                <textarea
+                  id="penalty-reason"
+                  rows={2}
+                  value={penaltyReason}
+                  onChange={(event) => setPenaltyReason(event.target.value)}
+                  placeholder="Ex: Descumprimento de uma regra do Rally"
+                  className="w-full bg-dark-950 border border-dark-700 rounded-xl px-3 py-2 text-base sm:text-sm text-slate-100 focus:outline-none focus:border-red-500"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="sticky bottom-0 bg-dark-900/95 backdrop-blur-sm pt-3 pb-1 -mx-1 px-1 border-t border-dark-800/60 mt-3">
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full min-h-12 py-3 rounded-xl bg-red-700 hover:bg-red-600 text-white font-bold text-sm shadow-md disabled:opacity-50"
+              >
+                {loading ? 'Registrando...' : 'Confirmar desconto de pontos'}
               </button>
             </div>
           </form>

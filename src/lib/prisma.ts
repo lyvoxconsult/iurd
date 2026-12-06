@@ -140,6 +140,9 @@ async function create(model: Model, args: RecordData) {
     });
     const stored = result === ref.id ? { id: ref.id, ...row } : await rawUnique(model, { id: result });
     if (stored?.rallyId !== row.rallyId) throw new Error('Chave de lançamento pertence a outro rali');
+    if (model === 'scoreLaunch' && (stored?.kind === 'PENALTY') !== (row.kind === 'PENALTY')) {
+      throw new Error('Chave de lançamento já usada para outro tipo de pontuação');
+    }
     return { ...await enrich(model, stored!, options), duplicateIgnored: result !== ref.id };
   }
   await ref.create(row);

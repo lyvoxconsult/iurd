@@ -57,8 +57,17 @@ export const leaderScoreLaunchSchema = z.object({
   idempotencyKey: z.string().nullable().optional(),
 });
 
+export const penaltyLaunchSchema = z.object({
+  targetType: z.enum(['nation', 'tribe']),
+  targetId: z.string().min(1, 'Selecione a nação ou tribo'),
+  points: z.number().int().positive('Informe pontos inteiros e positivos').max(Number.MAX_SAFE_INTEGER),
+  reason: z.string().trim().min(3, 'Informe o motivo da penalidade').max(500),
+  scoreDate: z.string().datetime({ offset: true }),
+  idempotencyKey: z.string().min(1).max(128),
+});
+
 export const voidScoreSchema = z.object({
-  launchType: z.enum(['challenge', 'leader']),
+  launchType: z.enum(['challenge', 'penalty', 'leader']),
   launchId: z.string().min(1, 'ID do lançamento é obrigatório'),
   reason: z.string().trim().min(3, 'O motivo da anulação/estorno é obrigatório'),
 });

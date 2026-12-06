@@ -50,6 +50,7 @@ export default function RankingsView({
       ? Math.max(...tribeLeadersList.map((i: any) => i.points), 1)
       : Math.max(...nationLeadersList.map((i: any) => i.points), 1)
   );
+  const barPercent = (value: number) => Math.max(0, Math.min(100, Math.round((value / maxPoints) * 100)));
 
   return (
     <div className="space-y-6">
@@ -202,7 +203,7 @@ export default function RankingsView({
               <p className="text-center py-8 text-sm text-slate-500">Nenhum dado encontrado.</p>
             ) : (
               nationsList.map((rankItem: any) => {
-                const percent = Math.round((rankItem.points / maxPoints) * 100);
+                const percent = barPercent(rankItem.points);
                 const isFirst = rankItem.rank === 1;
                 return (
                   <div
@@ -259,7 +260,7 @@ export default function RankingsView({
               <p className="text-center py-8 text-sm text-slate-500">Nenhuma tribo encontrada.</p>
             ) : (
               tribesList.map((rankItem: any) => {
-                const percent = Math.round((rankItem.points / maxPoints) * 100);
+                const percent = barPercent(rankItem.points);
                 const isFirst = rankItem.rank === 1;
                 return (
                   <div
@@ -318,7 +319,7 @@ export default function RankingsView({
               <p className="text-center py-8 text-sm text-slate-500">Nenhum líder de tribo pontuado.</p>
             ) : (
               tribeLeadersList.map((rankItem: any) => {
-                const percent = Math.round((rankItem.points / maxPoints) * 100);
+                const percent = barPercent(rankItem.points);
                 const isFirst = rankItem.rank === 1;
                 return (
                   <div
@@ -377,7 +378,7 @@ export default function RankingsView({
               <p className="text-center py-8 text-sm text-slate-500">Nenhum líder de nação pontuado.</p>
             ) : (
               nationLeadersList.map((rankItem: any) => {
-                const percent = Math.round((rankItem.points / maxPoints) * 100);
+                const percent = barPercent(rankItem.points);
                 const isFirst = rankItem.rank === 1;
                 return (
                   <div

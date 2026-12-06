@@ -5,7 +5,7 @@ export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const rallyIdParam = searchParams.get('rallyId');
-    const type = searchParams.get('type') || 'all'; // all, challenge, leader
+    const type = searchParams.get('type') || 'all'; // all, challenge, penalty, leader
     const status = searchParams.get('status') || 'all'; // all, ACTIVE, VOIDED
     const weekNumber = searchParams.get('weekNumber');
     const weekYear = searchParams.get('weekYear');
@@ -37,7 +37,7 @@ export async function GET(req: Request) {
     let challengeLaunches: any[] = [];
     let leaderLaunches: any[] = [];
 
-    if (type === 'all' || type === 'challenge') {
+    if (type === 'all' || type === 'challenge' || type === 'penalty') {
       challengeLaunches = await prisma.scoreLaunch.findMany({
         where: challengeWhere,
         orderBy: { scoreDate: 'desc' },
@@ -54,6 +54,9 @@ export async function GET(req: Request) {
           },
         },
       });
+      if (type !== 'all') {
+        challengeLaunches = challengeLaunches.filter(item => (item.kind === 'PENALTY') === (type === 'penalty'));
+      }
     }
 
     if (type === 'all' || type === 'leader') {
@@ -86,6 +89,7 @@ export async function GET(req: Request) {
     const tribesMap = new Map(tribes.map((t) => [t.id, t]));
 
     const formattedChallengeItems = challengeLaunches.map((item) => {
+      const isPenalty = item.kind === 'PENALTY';
       let targetName = '';
       if (item.targetType === 'nation') {
         targetName = nationsMap.get(item.targetNationId || '')?.name || 'Nação';
@@ -100,17 +104,18 @@ export async function GET(req: Request) {
 
       return {
         id: item.id,
-        type: 'challenge',
-        title: item.challenge.title,
+        type: isPenalty ? 'penalty' : 'challenge',
+        title: isPenalty ? `Penalidade: ${item.reason}` : item.challenge?.title || 'Desafio',
         targetType: item.targetType,
         targetName,
         beneficiaryNation: snapshotNation?.name || 'Nação',
         beneficiaryTribe: snapshotTribe?.name || null,
         points: item.points,
+        reason: isPenalty ? item.reason : undefined,
         scoreDate: item.scoreDate,
         weekNumber: item.weekNumber,
         weekYear: item.weekYear,
-        notes: item.notes,
+        notes: isPenalty ? null : item.notes,
         status: item.status,
         voidReason: item.voidReason,
         voidedAt: item.voidedAt,
